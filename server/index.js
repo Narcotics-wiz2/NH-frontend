@@ -18,6 +18,17 @@ const BOOKINGS_FILE = path.join(__dirname, 'bookings.json');
 const PROPERTIES_FILE = path.join(__dirname, 'properties.json');
 const ROOM_SERVICES_FILE = path.join(__dirname, 'room_services.json');
 
+function createAuthToken(email) {
+  const secret = process.env.AUTH_SECRET || process.env.JWT_SECRET || 'nh-development-secret';
+  const payload = Buffer.from(JSON.stringify({
+    email,
+    iat: Math.floor(Date.now() / 1000),
+    exp: Math.floor(Date.now() / 1000) + (60 * 60 * 24 * 7)
+  })).toString('base64url');
+  const signature = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+  return `${payload}.${signature}`;
+}
+
 function readUsersFromFile() {
   try {
     const data = fs.readFileSync(USERS_FILE, 'utf8');
@@ -952,7 +963,7 @@ app.post('/api/room-service/:id/cancel', (req, res) => {
   }
 });
 
-app.post('/api/auth/signup', async (req, res) => {
+const registerUser = async (req, res) => {
   const { name, email, password } = req.body;
   if (!name || !email || !password) {
     return res.status(400).json({ error: 'Missing name, email, or password' });
@@ -969,8 +980,14 @@ app.post('/api/auth/signup', async (req, res) => {
   users.push(user);
   saveUsersToFile(users);
 
-  res.json({ email: user.email, name: user.name, role: user.role, verified: false });
-});
+  res.json({
+    token: createAuthToken(normalizedEmail),
+    user: { email: user.email, name: user.name, role: user.role, verified: false }
+  });
+};
+
+app.post('/api/auth/register', registerUser);
+app.post('/api/auth/signup', registerUser);
 
 app.post('/api/auth/verify-otp', (req, res) => {
   try {
@@ -1085,7 +1102,15 @@ app.post('/api/auth/login', (req, res) => {
     return res.status(401).json({ error: 'Invalid credentials' });
   }
 
-  res.json({ email: user.email, name: user.name, role: user.role, verified: user.verified !== false });
+  res.json({
+    token: createAuthToken(normalizedEmail),
+    user: {
+      email: user.email,
+      name: user.name,
+      role: user.role,
+      verified: user.verified !== false
+    }
+  });
 });
 
 app.get('/api/auth/me', (req, res) => {

@@ -763,12 +763,33 @@ async function fetchUsersFromServer() {
 }
 
 async function signupUser(name, email, password) {
-    return apiRequest('/api/auth/signup', { method: 'POST', body: { name, email, password } });
+    return apiRequest('/api/auth/register', {
+        method: 'POST',
+        body: { name, email, password }
+    });
 }
 
 async function loginUser(email, password) {
     const loginPath = window.PAYMENTS_LOGIN_PATH || '/api/auth/login';
-    return apiRequest(loginPath, { method: 'POST', body: { email, password } });
+    const result = await apiRequest(loginPath, {
+        method: 'POST',
+        body: { email, password }
+    });
+    const user = result.user;
+
+    if (!result.token || !user?.email || !user?.name) {
+        throw new Error('Invalid server response: missing login token or user details');
+    }
+
+    localStorage.setItem('nh_token', result.token);
+    localStorage.setItem('nh_session', JSON.stringify({
+        email: user.email,
+        name: user.name,
+        role: user.role || 'user',
+        verified: user.verified === true
+    }));
+
+    return user;
 }
 
 async function changeUserPassword(email, currentPassword, newPassword) {
@@ -1296,8 +1317,16 @@ function setupAuthForms() {
             }
 
             try {
-                const user = await signupUser(name, email, pass);
-                localStorage.setItem('nh_session', JSON.stringify({ email: user.email, name: user.name, role: user.role, verified: user.verified }));
+                const result = await signupUser(name, email, pass);
+                const user = result.user;
+
+                localStorage.setItem('nh_token', result.token);
+                localStorage.setItem('nh_session', JSON.stringify({
+                    email: user.email,
+                    name: user.name,
+                    role: user.role,
+                    verified: user.verified
+                }));
                 window.location.href = 'index.html';
             } catch (err) {
                 msg.textContent = err.message;
@@ -1426,20 +1455,6 @@ function setupAuthForms() {
 
             try {
                 const user = await loginUser(email, pass);
-                
-                // Ensure we have required user properties
-                if (!user.email || !user.name) {
-                    throw new Error('Invalid server response: missing user email or name');
-                }
-                
-                // Store session with all available properties
-                const sessionData = {
-                    email: user.email,
-                    name: user.name,
-                    role: user.role || 'user',
-                    verified: user.verified || false
-                };
-                localStorage.setItem('nh_session', JSON.stringify(sessionData));
                 
                 msg.textContent = `Welcome back, ${user.name}! Redirecting to the home page...`;
                 msg.className = 'form-message success';
