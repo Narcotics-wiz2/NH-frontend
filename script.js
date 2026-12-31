@@ -3,13 +3,11 @@
 // ============================================
 
 // Auto-configured backend server for API calls
-window.PAYMENTS_SERVER = 'http://127.0.0.1:25005';
+window.PAYMENTS_SERVER = 'https://nyodera-heights-api.onrender.com';
 window.PAYMENTS_LOGIN_PATH = '/api/auth/login';
 
 function getBackendBaseCandidates() {
-    return [
-        'https://nyodera-heights-api.onrender.com'
-    ];
+    return [window.PAYMENTS_SERVER];
 }
 
 // ============================================
@@ -534,12 +532,10 @@ const PRICE_PER_MONTH = 2500; // USD (fallback)
 // Load properties from server into local cache for client-side pricing
 async function loadPropertiesIntoCache() {
     try {
-        const base = window.PAYMENTS_SERVER;
-        const resp = await fetch(`${base}/api/properties`);
-        if (!resp.ok) return;
-        const props = await resp.json().catch(() => []);
-        if (Array.isArray(props)) {
-            localStorage.setItem('nh_properties', JSON.stringify(props));
+        const result = await apiRequest('/api/properties');
+        const properties = Array.isArray(result) ? result : result?.properties;
+        if (Array.isArray(properties)) {
+            localStorage.setItem('nh_properties', JSON.stringify(properties));
         }
     } catch (err) {
         console.warn('Unable to load properties into cache', err);
