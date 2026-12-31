@@ -7,15 +7,9 @@ window.PAYMENTS_SERVER = 'http://127.0.0.1:25005';
 window.PAYMENTS_LOGIN_PATH = '/api/auth/login';
 
 function getBackendBaseCandidates() {
-    const explicit = [window.PAYMENTS_SERVER, 'http://localhost:25005', 'http://127.0.0.1:25005'];
-    const seen = new Set();
-    return explicit.filter((entry) => {
-        if (!entry) return false;
-        const normalized = entry.replace(/\/$/, '');
-        if (seen.has(normalized)) return false;
-        seen.add(normalized);
-        return true;
-    });
+    return [
+        'https://nyodera-heights-api.onrender.com'
+    ];
 }
 
 // ============================================
