@@ -711,10 +711,12 @@ function loadPayPalSdk(clientId) {
 
 async function apiRequest(path, options = {}) {
     const cleanPath = path.startsWith('/') ? path : `/${path}`;
+    const token = localStorage.getItem('nh_token');
     const fetchOptions = {
         method: options.method || 'GET',
         headers: {
             'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
             ...(options.headers || {})
         },
         body: options.body ? JSON.stringify(options.body) : undefined,
@@ -1175,9 +1177,8 @@ async function setupAdminPage() {
     // Fetch properties so admin can edit rates
     let properties = [];
     try {
-        const base = window.PAYMENTS_SERVER;
-        const resp = await fetch(`${base}/api/properties`);
-        if (resp.ok) properties = await resp.json().catch(() => []);
+        const result = await apiRequest('/api/properties');
+        properties = Array.isArray(result) ? result : result?.properties || [];
     } catch (err) {
         console.warn('Unable to load properties for admin page', err);
     }
@@ -1586,6 +1587,7 @@ function getSession() {
 
 function clearSession() {
     localStorage.removeItem('nh_session');
+    localStorage.removeItem('nh_token');
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
