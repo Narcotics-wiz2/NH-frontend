@@ -1366,67 +1366,41 @@ function setupAuthForms() {
             });
         }
 
+
         if (forgotForm) {
             forgotForm.addEventListener('submit', async (e) => {
                 e.preventDefault();
                 const email = document.getElementById('forgot-email').value.trim().toLowerCase();
+
                 if (!email) {
                     forgotMsg.textContent = 'Please enter your email.';
                     forgotMsg.className = 'form-message error';
                     return;
                 }
 
-                const tempPassword = Math.random().toString(36).slice(-8);
+                const button = forgotForm.querySelector('button[type="submit"]');
+                if (button) button.disabled = true;
+
+                forgotMsg.textContent = 'Sending reset instructions...';
+                forgotMsg.className = 'form-message';
 
                 try {
-                    const base = window.PAYMENTS_SERVER;
-                    const response = await fetch(`${base}/send-reset-email`, {
+                    const response = await fetch(window.PAYMENTS_SERVER + '/api/auth/forgot-password', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ email, tempPassword })
+                        body: JSON.stringify({ email })
                     });
-                    let data;
-                    const text = await response.text();
-                    try {
-                        data = text ? JSON.parse(text) : {};
-                    } catch (parseErr) {
-                        data = null;
-                    }
 
-                    if (!response.ok) {
-                        const errorMessage = data?.error || data?.message || text || 'Failed to send reset email';
-                        throw new Error(errorMessage);
-                    }
+                    const data = await response.json();
+                    if (!response.ok) throw new Error(data.message || 'Request failed.');
 
-                    const emailBox = document.getElementById('forgot-password-email-box');
-                    const previewLink = document.getElementById('forgot-password-preview-link');
-                    const emailText = document.getElementById('forgot-password-email-text');
-
-                    if (emailBox) emailBox.style.display = 'block';
-                    if (previewLink) {
-                        if (data.previewUrl) {
-                            previewLink.href = data.previewUrl;
-                            previewLink.style.display = 'inline-block';
-                        } else {
-                            previewLink.style.display = 'none';
-                        }
-                    }
-
-                    if (data.mode === 'ethereal') {
-                        forgotMsg.textContent = `Temporary password created. A test email preview is available below because SMTP is not configured.`;
-                        if (emailText) {
-                            emailText.textContent = 'This environment uses a test mail preview. No actual email will be delivered unless SMTP is configured.';
-                        }
-                    } else {
-                        forgotMsg.textContent = `Password reset email sent to ${email}. Please check your inbox.`;
-                        if (emailText) {
-                            emailText.textContent = 'A password reset email has been sent to your address.';
-                        }
-                    }
+                    forgotMsg.textContent = 'If an account exists with that email, a password reset link will be sent. Please check your inbox.';
                     forgotMsg.className = 'form-message success';
-                } catch (err) {
-                    forgotMsg.textContent = `Reset email failed: ${err.message}`;
+                } catch (error) {
+                    forgotMsg.textContent = 'Password reset request failed: ' + error.message;
                     forgotMsg.className = 'form-message error';
+                } finally {
+                    if (button) button.disabled = false;
                 }
             });
         }
@@ -1547,6 +1521,61 @@ function clearSession() {
     localStorage.removeItem('nh_token');
 }
 
+
+function setupResetPasswordPage() {
+    const form = document.getElementById('reset-password-form');
+    if (!form) return;
+
+    const message = document.getElementById('reset-password-message');
+    const token = new URLSearchParams(window.location.search).get('token') || '';
+
+    if (!/^[a-f0-9]{64}$/i.test(token)) {
+        message.textContent = 'Invalid or expired reset link. Please request another.';
+        message.className = 'form-message error';
+        form.style.display = 'none';
+        return;
+    }
+
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+
+        const password = document.getElementById('new-password').value;
+        const confirm = document.getElementById('confirm-new-password').value;
+
+        if (password.length < 8 || password !== confirm) {
+            message.textContent = password.length < 8
+                ? 'Password must contain at least 8 characters.'
+                : 'The passwords do not match.';
+            message.className = 'form-message error';
+            return;
+        }
+
+        const button = form.querySelector('button[type="submit"]');
+        if (button) button.disabled = true;
+
+        try {
+            const response = await fetch(window.PAYMENTS_SERVER + '/api/auth/reset-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token, password })
+            });
+
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.message || 'Password reset failed.');
+
+            message.textContent = 'Password changed successfully. Redirecting to login...';
+            message.className = 'form-message success';
+            form.reset();
+            setTimeout(() => window.location.href = 'login.html', 2000);
+        } catch (error) {
+            message.textContent = error.message;
+            message.className = 'form-message error';
+        } finally {
+            if (button) button.disabled = false;
+        }
+    });
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
     toggleMobileMenu();
     setupPriceFilter();
@@ -1558,6 +1587,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     observeElements();
     setupAuthNav();
     setupAuthForms();
+    setupResetPasswordPage();
     setupAccountPage();
     setupPaymentForm();
     setupReservationsPage();
