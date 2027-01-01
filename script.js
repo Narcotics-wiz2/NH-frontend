@@ -784,7 +784,7 @@ async function loginUser(email, password) {
         email: user.email,
         name: user.name,
         role: user.role || 'user',
-        verified: user.verified === true
+        verified: user.emailVerified === true
     }));
 
     return user;
@@ -792,10 +792,6 @@ async function loginUser(email, password) {
 
 async function changeUserPassword(email, currentPassword, newPassword) {
     return apiRequest('/api/auth/password', { method: 'PATCH', body: { email, currentPassword, newPassword } });
-}
-
-async function getUserDetails(email) {
-    return apiRequest(`/api/auth/me?email=${encodeURIComponent(email)}`);
 }
 
 async function createBooking(booking) {
@@ -974,27 +970,47 @@ function setupAccountPage() {
         return;
     }
 
-    const updateVerificationUI = (verified, showOtpPanel = false) => {
+    const updateVerificationUI = (verified) => {
         if (accountInfo) {
             accountInfo.textContent = verified
                 ? `Signed in as ${session.email}. Your email is verified.`
-                : `Signed in as ${session.email}. Your email is not verified. Use the controls below to verify it.`;
+                : `Signed in as ${session.email}. Request a new verification link below.`;
         }
-        if (verificationStatus) verificationStatus.textContent = verified ? 'Verified' : 'Not verified';
-        if (sendVerificationBtn) sendVerificationBtn.style.display = verified ? 'none' : 'inline-flex';
-        if (verifyCodePanel) verifyCodePanel.style.display = verified ? 'none' : (showOtpPanel ? 'flex' : 'none');
+
+        if (verificationStatus) {
+            verificationStatus.textContent = verified ? 'Verified' : 'Not verified';
+        }
+
+        if (sendVerificationBtn) {
+            sendVerificationBtn.style.display = verified ? 'none' : 'inline-flex';
+        }
+
+        if (verifyCodePanel) verifyCodePanel.style.display = 'none';
     };
 
-    const refreshVerificationState = async () => {
+    // Display the cached status, then refresh it from the backend.
+    updateVerificationUI(session.verified === true);
+
+    (async () => {
         try {
-            const userDetails = await getUserDetails(session.email);
-            updateVerificationUI(userDetails.verified, false);
-        } catch (err) {
-            if (verificationStatus) verificationStatus.textContent = 'Unable to load verification status.';
-        }
-    };
+            const result = await apiRequest('/api/auth/me');
 
-    refreshVerificationState();
+            if (!result.user) {
+                throw new Error('Could not retrieve account details.');
+            }
+
+            session.name = result.user.name || session.name;
+            session.email = result.user.email || session.email;
+            session.role = result.user.role || session.role;
+            session.verified = result.user.emailVerified === true;
+
+            localStorage.setItem('nh_session', JSON.stringify(session));
+
+            updateVerificationUI(session.verified);
+        } catch (error) {
+            console.error('Could not refresh account verification status:', error);
+        }
+    })();
 
     if (sendVerificationBtn) {
         sendVerificationBtn.addEventListener('click', async () => {
@@ -1002,52 +1018,28 @@ function setupAccountPage() {
                 verificationMessage.textContent = '';
                 verificationMessage.className = 'form-message';
             }
+
+            sendVerificationBtn.disabled = true;
+
             try {
-                const res = await apiRequest('/api/auth/send-verification', { method: 'POST', body: { email: session.email } });
+                const res = await apiRequest('/api/auth/resend-verification', {
+                    method: 'POST',
+                    body: { email: session.email }
+                });
+
                 if (verificationMessage) {
-                    verificationMessage.textContent = `${res.message || 'Verification code sent — check your email.'}`;
+                    verificationMessage.textContent = res.message ||
+                        'If your account needs verification, a new link has been sent. Check your inbox.';
                     verificationMessage.className = 'form-message info';
                 }
-                if (verifyCodePanel) verifyCodePanel.style.display = 'flex';
-                startResendCountdown(sendVerificationBtn, 60);
-            } catch (err) {
-                const wait = err?.waitSeconds || null;
-                if (wait) {
-                    if (verificationMessage) {
-                        verificationMessage.textContent = `Please wait ${wait}s before sending another code.`;
-                        verificationMessage.className = 'form-message error';
-                    }
-                    startResendCountdown(sendVerificationBtn, wait);
-                } else if (verificationMessage) {
-                    verificationMessage.textContent = err.message || 'Unable to send verification email';
-                    verificationMessage.className = 'form-message error';
-                }
-            }
-        });
-    }
-
-    if (accountVerifyBtn) {
-        accountVerifyBtn.addEventListener('click', async () => {
-            const code = verificationOtpInput?.value.trim();
-            if (!code) {
-                if (verificationMessage) {
-                    verificationMessage.textContent = 'Enter the verification code.';
-                    verificationMessage.className = 'form-message error';
-                }
-                return;
-            }
-            try {
-                await apiRequest('/api/auth/verify-otp', { method: 'POST', body: { email: session.email, otp: code } });
-                if (verificationMessage) {
-                    verificationMessage.textContent = 'Email verified successfully.';
-                    verificationMessage.className = 'form-message success';
-                }
-                updateVerificationUI(true, false);
             } catch (err) {
                 if (verificationMessage) {
-                    verificationMessage.textContent = err.message || 'Verification failed';
+                    verificationMessage.textContent = err.message ||
+                        'Unable to resend verification email.';
                     verificationMessage.className = 'form-message error';
                 }
+            } finally {
+                sendVerificationBtn.disabled = false;
             }
         });
     }
@@ -1315,16 +1307,16 @@ function setupAuthForms() {
 
             try {
                 const result = await signupUser(name, email, pass);
-                const user = result.user;
 
-                localStorage.setItem('nh_token', result.token);
-                localStorage.setItem('nh_session', JSON.stringify({
-                    email: user.email,
-                    name: user.name,
-                    role: user.role,
-                    verified: user.verified
-                }));
-                window.location.href = 'index.html';
+                msg.textContent = result.emailSent === false
+                    ? "Your account was created, but we couldn't send the verification email. Please contact support."
+                    : `Registration successful! A verification link has been sent to ${email}. Open the email, click the link, then return here to log in.`;
+
+                msg.className = result.emailSent === false
+                    ? 'form-message error'
+                    : 'form-message success';
+
+                signupForm.reset();
             } catch (err) {
                 msg.textContent = err.message;
                 msg.className = 'form-message error';
@@ -1471,88 +1463,53 @@ function setupAuthForms() {
     }
 
     function showLoginResend(email) {
-        const existing = document.getElementById('login-resend');
-        if (existing) return;
+        if (document.getElementById('login-resend')) return;
+
         const container = document.querySelector('.contact-form-wrapper');
         if (!container) return;
 
         const el = document.createElement('div');
         el.id = 'login-resend';
         el.style.marginTop = '12px';
+
         el.innerHTML = `
             <div style="margin-bottom:12px;font-size:0.95rem;color:#ddd">
-                Your email is not verified yet. Enter the code from your email or resend it below.
-            </div>
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap">
-                <input id="login-otp" type="text" placeholder="Verification code" style="width:180px;padding:8px;border-radius:4px;border:1px solid #333;background:#0f0f0f;color:#fff;" />
-                <button id="login-verify-btn" class="btn-primary">Verify code</button>
+                Your email is not verified yet. Open the verification link sent to your inbox.
+                If you cannot find it, request a new link below.
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                <button id="login-resend-btn" class="btn-secondary">Resend verification</button>
-                <span id="login-resend-msg" style="margin-left:12px"></span>
+                <button id="login-resend-btn" class="btn-secondary" type="button">
+                    Resend verification link
+                </button>
+                <span id="login-resend-msg"></span>
             </div>
         `;
 
         container.appendChild(el);
 
-        const loginVerifyBtn = document.getElementById('login-verify-btn');
-        const loginResendBtn = document.getElementById('login-resend-btn');
-        const msgSpan = document.getElementById('login-resend-msg');
+        const button = document.getElementById('login-resend-btn');
+        const message = document.getElementById('login-resend-msg');
 
-        if (loginVerifyBtn) {
-            loginVerifyBtn.addEventListener('click', async (event) => {
-                event.preventDefault();
-                const codeInput = document.getElementById('login-otp');
-                if (!codeInput) return;
-                const code = codeInput.value.trim();
-                if (!code) {
-                    msgSpan.textContent = 'Enter the verification code.';
-                    msgSpan.className = 'form-message error';
-                    return;
-                }
+        button.addEventListener('click', async () => {
+            button.disabled = true;
+            message.textContent = '';
 
-                try {
-                    const res = await apiRequest('/api/auth/verify-otp', { method: 'POST', body: { email, otp: code } });
-                    
-                    // Store the verified session
-                    const sessionData = {
-                        email: res.email,
-                        name: res.name,
-                        role: res.role || 'user',
-                        verified: true
-                    };
-                    localStorage.setItem('nh_session', JSON.stringify(sessionData));
-                    
-                    msgSpan.textContent = 'Verified! Redirecting...';
-                    msgSpan.className = 'form-message success';
-                    setTimeout(() => window.location.href = 'index.html', 900);
-                } catch (err) {
-                    msgSpan.textContent = err.message || 'Verification failed';
-                    msgSpan.className = 'form-message error';
-                }
-            });
-        }
+            try {
+                const res = await apiRequest('/api/auth/resend-verification', {
+                    method: 'POST',
+                    body: { email }
+                });
 
-        if (loginResendBtn) {
-            loginResendBtn.addEventListener('click', async () => {
-                try {
-                    const res = await apiRequest('/api/auth/resend-otp', { method: 'POST', body: { email } });
-                    msgSpan.textContent = 'Code resent — check your email';
-                    msgSpan.className = 'form-message info';
-                    startResendCountdown(loginResendBtn, 60);
-                } catch (err) {
-                    const wait = err?.waitSeconds || null;
-                    if (wait) {
-                        msgSpan.textContent = `Please wait ${wait}s before resending.`;
-                        msgSpan.className = 'form-message error';
-                        startResendCountdown(loginResendBtn, wait);
-                    } else {
-                        msgSpan.textContent = err.message || 'Unable to resend';
-                        msgSpan.className = 'form-message error';
-                    }
-                }
-            });
-        }
+                message.textContent = res.message ||
+                    'If the account needs verification, a new link has been sent. Check your inbox.';
+                message.className = 'form-message info';
+                startResendCountdown(button, 60);
+            } catch (err) {
+                message.textContent = err.message || 'Unable to resend verification link.';
+                message.className = 'form-message error';
+                button.disabled = false;
+            }
+        });
     }
 
     function startResendCountdown(button, seconds) {
