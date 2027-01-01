@@ -757,7 +757,41 @@ async function apiRequest(path, options = {}) {
 }
 
 async function fetchUsersFromServer() {
-    return apiRequest('/api/users');
+    const result = await apiRequest('/api/admin/users');
+    return Array.isArray(result.users) ? result.users : [];
+}
+
+async function updatePropertyRate(id) {
+    const input = document.getElementById('prop-rate-' + id);
+    const pricePerNight = Number(input?.value);
+
+    if (!input || !Number.isFinite(pricePerNight) || pricePerNight < 0) {
+        alert('Enter a valid nightly price.');
+        return;
+    }
+
+    try {
+        await apiRequest('/api/properties/' + id, {
+            method: 'PUT',
+            body: { pricePerNight }
+        });
+        alert('Property price updated.');
+        await setupAdminPage();
+    } catch (error) {
+        alert('Price update failed: ' + error.message);
+    }
+}
+
+async function togglePropertyAvailability(id, available) {
+    try {
+        await apiRequest('/api/admin/properties/' + id + '/availability', {
+            method: 'PATCH',
+            body: { available: !available }
+        });
+        await setupAdminPage();
+    } catch (error) {
+        alert('Availability update failed: ' + error.message);
+    }
 }
 
 async function signupUser(name, email, password) {
@@ -1099,11 +1133,21 @@ async function setupAdminPage() {
     }
 
     let users = [];
+    let statistics = {};
+
     try {
-        users = await fetchUsersFromServer();
+        const [userResult, dashboardResult] = await Promise.all([
+            fetchUsersFromServer(),
+            apiRequest('/api/admin/dashboard')
+        ]);
+        users = userResult;
+        statistics = dashboardResult.statistics || {};
     } catch (err) {
-        users = [];
-        console.error('Unable to fetch users for admin page:', err);
+        console.error('Unable to load admin data:', err);
+        adminSection.innerHTML =
+            '<p class="form-message error">Dashboard loading failed: ' +
+            err.message + '</p>';
+        return;
     }
 
     const localBookings = JSON.parse(localStorage.getItem('nh_bookings') || '[]');
@@ -1131,6 +1175,8 @@ async function setupAdminPage() {
             <td>${u.name}</td>
             <td>${u.email}</td>
             <td>${u.role || 'user'}</td>
+            <td>${u.active === false ? 'Inactive' : 'Active'}</td>
+            <td>${u.emailVerified ? 'Verified' : 'Unverified'}</td>
         </tr>
     `).join('');
 
@@ -1169,40 +1215,61 @@ async function setupAdminPage() {
     // Fetch properties so admin can edit rates
     let properties = [];
     try {
-        const result = await apiRequest('/api/properties');
+        const result = await apiRequest('/api/admin/properties');
         properties = Array.isArray(result) ? result : result?.properties || [];
     } catch (err) {
         console.warn('Unable to load properties for admin page', err);
     }
 
-    const propertyRows = properties.map(p => `
+    const propertyRows = properties.map(p => {
+        const id = p._id || p.id;
+        const available = p.available !== false;
+        return `
         <tr>
-            <td>${p.id}</td>
-            <td>${p.title}</td>
-            <td><input type="number" id="prop-rate-${p.id}" value="${p.rate_per_month}" style="width:120px" /></td>
-            <td style="white-space:nowrap"><button class="btn-extend" onclick="updatePropertyRate('${p.id}')">Save</button></td>
-            <td><span id="prop-status-${p.id}" class="prop-status info"></span></td>
+            <td>${id}</td>
+            <td>${p.title || 'Untitled'}</td>
+            <td>
+                <input type="number" min="0" step="0.01"
+                    id="prop-rate-${id}"
+                    value="${p.pricePerNight ?? 0}" style="width:120px" />
+            </td>
+            <td>
+                <button class="btn-extend"
+                    onclick="updatePropertyRate('${id}')">Save price</button>
+            </td>
+            <td>
+                ${available ? 'Available' : 'Unavailable'}
+                <button class="btn-secondary"
+                    onclick="togglePropertyAvailability('${id}', ${available})">
+                    ${available ? 'Disable' : 'Enable'}
+                </button>
+            </td>
         </tr>
-    `).join('');
+        `;
+    }).join('');
 
     adminSection.innerHTML = `
         <div class="admin-summary" style="margin-bottom:20px;">
             <h2>Admin Dashboard</h2>
             <p>Welcome, ${session.name}. You are signed in as admin.</p>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:16px;">
-                <div class="admin-card">Users: ${users.length}</div>
-                <div class="admin-card">Bookings: ${bookings.length}</div>
-                <div class="admin-card">Payments: ${payments.length}</div>
+                <div class="admin-card">Total Properties: ${statistics.totalProperties ?? 0}</div>
+                <div class="admin-card">Available Properties: ${statistics.availableProperties ?? 0}</div>
+                <div class="admin-card">Unavailable Properties: ${statistics.unavailableProperties ?? 0}</div>
+                <div class="admin-card">Registered Users: ${statistics.totalUsers ?? users.length}</div>
+                <div class="admin-card">Administrators: ${statistics.totalAdmins ?? 0}</div>
+                <div class="admin-card">Bookings (local): ${bookings.length}</div>
+                <div class="admin-card">Payments (local): ${payments.length}</div>
             </div>
         </div>
         <div style="margin-bottom:24px;">
             <h3>Properties</h3>
             <div id="property-message" class="form-message" style="display:none;margin-bottom:8px"></div>
-            <div class="table-container"><table><thead><tr><th>ID</th><th>Title</th><th>Monthly Rate (USD)</th><th>Actions</th><th>Status</th></tr></thead><tbody>${propertyRows}</tbody></table></div>
+            <div class="table-container"><table><thead><tr><th>ID</th><th>Title</th><th>Price Per Night (USD)</th><th>Actions</th><th>Status</th></tr></thead><tbody>${propertyRows}</tbody></table></div>
         </div>
         <div style="margin-bottom:24px;">
             <h3>Registered Users</h3>
-            <div class="table-container"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead><tbody>${userRows}</tbody></table></div>
+            <div class="table-container"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Account</th><th>Email Verification</th></tr></thead><tbody>${userRows}</tbody></table></div>
         </div>
         <div style="margin-bottom:24px;">
             <h3>Bookings</h3>
